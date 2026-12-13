@@ -1,11 +1,11 @@
-import { CHORDS, zoneFor } from './chords';
+import { chordAt, qualityFor, ROOTS, tiltDegrees, zoneFor, type Chord, type Quality } from './chords';
 import { crosses, matchPrevious, type Segment } from './fretboard';
 import { ClapDetector, fingertip, PINCH_OFF, PINCH_ON, pinchPoint, pinchRatio, Smoother, spread, type Point } from './gesture';
 import { playClap } from './clap-sound';
 import { Effects } from './effects';
 import { Guitar } from './guitar';
 import { createHandTracker, detectHands } from './hands';
-import { StringView } from './strings-view';
+import { drawLabel, StringView } from './strings-view';
 
 const video = document.querySelector<HTMLVideoElement>('#video')!;
 const canvas = document.querySelector<HTMLCanvasElement>('#overlay')!;
@@ -17,7 +17,7 @@ const zonesEl = document.querySelector<HTMLDivElement>('#zones')!;
 const statusEl = document.querySelector<HTMLParagraphElement>('#status')!;
 const g = canvas.getContext('2d')!;
 
-zonesEl.innerHTML = CHORDS.map((c) => `<span>${c.name}</span>`).join('');
+zonesEl.innerHTML = ROOTS.map((r) => `<span>${r}</span>`).join('');
 const zoneEls = [...zonesEl.children] as HTMLElement[];
 
 /** 늘리는 중 손이 잠깐 안 잡혀도 바로 고정하지 않도록 둔 유예 시간 */
@@ -28,9 +28,10 @@ const FIX_SETTLE_MS = 400;
 const RETRIGGER_MS = 120;
 
 /** 고정된 현. 각자 늘렸을 때의 길이로 정해진 코드를 가진다 */
-interface FixedString { line: Segment; zone: number; since: number; lastPluck: number; view: StringView }
+interface FixedString { line: Segment; root: number; chord: Chord; since: number; lastPluck: number; view: StringView }
 /** 지금 늘리는 중인 현 */
-interface Stretch { a: Point; b: Point; zone: number | null; lastSeen: number; view: StringView }
+/** zone = 근음(현 길이), quality = 장·단조(현 기울기) */
+interface Stretch { a: Point; b: Point; zone: number | null; quality: Quality | null; lastSeen: number; view: StringView }
 
 type Step = 'pinch' | 'fix' | 'strike' | 'clap';
 
@@ -93,7 +94,7 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
 
   const hint = () => {
     if (stretch) {
-      showStatus('원하는 코드가 나오면 엄지와 검지를 벌려 현을 고정하세요');
+      showStatus('길이로 근음, 기울기로 장·단조를 고르고 엄지와 검지를 벌려 고정하세요');
       setStep('fix');
     } else if (fixed.length === 0) {
       showStatus('양손 엄지와 검지로 현을 집어서 늘리세요');
@@ -125,8 +126,8 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
       const released = hands.some((_, i) => ratios[i]! > PINCH_OFF);
       const lost = hands.length < 2 && now - stretch.lastSeen > LOST_GRACE_MS;
       if (released || lost) {
-        if (stretch.zone !== null) {
-          fixed.push({ line: { a: stretch.a, b: stretch.b }, zone: stretch.zone, since: now, lastPluck: -Infinity, view: stretch.view });
+        if (stretch.zone !== null && stretch.quality !== null) {
+          fixed.push({ line: { a: stretch.a, b: stretch.b }, root: stretch.zone, chord: chordAt(stretch.zone, stretch.quality), since: now, lastPluck: -Infinity, view: stretch.view });
         }
         stretch = null;
         prevTips = [];
@@ -136,14 +137,15 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
       if (hands.length < 2) return;
       const a = px(pinchPoint(hands[0]!)), b = px(pinchPoint(hands[1]!));
       const zone = zoneFor(smoother.next(spread(a, b, 1) / video.videoHeight), stretch.zone);
-      if (zone !== stretch.zone) render(zone);
-      stretch = { ...stretch, a, b, zone, lastSeen: now };
+      const quality = qualityFor(tiltDegrees(b.x - a.x, b.y - a.y), stretch.quality);
+      if (zone !== stretch.zone || quality !== stretch.quality) render(zone, chordAt(zone, quality));
+      stretch = { ...stretch, a, b, zone, quality, lastSeen: now };
       return;
     }
 
     if (hands.length >= 2 && ratios.every((r) => r < PINCH_ON)) {
       smoother.reset();
-      stretch = { a: px(pinchPoint(hands[0]!)), b: px(pinchPoint(hands[1]!)), zone: null, lastSeen: now, view: new StringView() };
+      stretch = { a: px(pinchPoint(hands[0]!)), b: px(pinchPoint(hands[1]!)), zone: null, quality: null, lastSeen: now, view: new StringView() };
       hint();
       return;
     }
@@ -156,7 +158,7 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
         guitar.mute();
         effects.snap(fixed.map((s) => s.line), now);
         fixed = [];
-        render(null);
+        render(null, null);
         hint();
       }
       prevTips = [];
@@ -176,9 +178,9 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
       if (now - s.since < FIX_SETTLE_MS || now - s.lastPluck < RETRIGGER_MS) continue;
       if (!tips.some((tip, i) => prev[i] && crosses(prev[i], tip, s.line))) continue;
       s.lastPluck = now;
-      guitar.strum(CHORDS[s.zone]!);
+      guitar.strum(s.chord);
       s.view.pluck(now);
-      render(s.zone);
+      render(s.root, s.chord);
       return;
     }
   }
@@ -188,12 +190,17 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
     if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
     g.clearRect(0, 0, canvas.width, canvas.height);
     for (const s of fixed) {
-      s.view.draw(g, s.line, false, now);
+      s.view.draw(g, s.line, 'fixed', now);
       dots(s.line, '#aaa', 7);
+      drawLabel(g, s.line, s.chord.name, '#e8e8e8');
     }
     if (stretch) {
       const line = { a: stretch.a, b: stretch.b };
-      stretch.view.draw(g, line, true, now);
+      const minor = stretch.quality === 'minor';
+      stretch.view.draw(g, line, minor ? 'minor' : 'stretching', now);
+      if (stretch.zone !== null && stretch.quality !== null) {
+        drawLabel(g, line, chordAt(stretch.zone, stretch.quality).name, minor ? '#c9a7ff' : '#9fd3ff');
+      }
       dots(line, '#9fd3ff', 12);
     }
     effects.draw(g, now);
@@ -209,7 +216,7 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
   requestAnimationFrame(frame);
 }
 
-function render(zone: number | null): void {
-  chordEl.textContent = zone === null ? '' : CHORDS[zone]!.name;
+function render(zone: number | null, chord: Chord | null): void {
+  chordEl.textContent = chord?.name ?? '';
   zoneEls.forEach((el, i) => el.classList.toggle('active', i === zone));
 }

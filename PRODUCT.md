@@ -25,7 +25,7 @@ A webcam in front of a desk or a demo spot, a browser, speakers loud enough for 
 ## Capabilities and Constraints
 - Runs in a browser with nothing to install (confirmed constraint).
 - Gestures: two-hand pinch to stretch, finger opening to fix, fingertip crossing to strike, clap to clear all strings.
-- Chords map from stretch length in zones: E, A, D, G, C (short → long).
+- 24 chords: stretch length picks the root in 12 zones (C, C#, D … B, short → long); string tilt picks the quality (level = major, tilted = minor).
 - Undecided: whether guitar and clap sounds must stay synthesized (currently Web Audio synthesis, no sample files), whether all processing must stay on-device, and mobile support.
 
 ## Brand Commitments
