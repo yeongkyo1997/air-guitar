@@ -50,6 +50,25 @@ describe('ClapDetector', () => {
     c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1);
     expect(c.update(2000, [openHand(0.45, 0.5), openHand(0.55, 0.5)], 1)).toBeNull();
   });
+  it('맞닿는 순간 한 손을 놓쳐도, 빠르게 다가오던 중이면 박수', () => {
+    const c = new ClapDetector();
+    c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1);
+    c.update(33, [openHand(0.3, 0.5), openHand(0.7, 0.5)], 1);
+    expect(c.update(66, [openHand(0.38, 0.5), openHand(0.62, 0.5)], 1)).toBeNull();
+    expect(c.update(99, [openHand(0.5, 0.5)], 1)?.x).toBeCloseTo(0.5);
+  });
+  it('한 손이 그냥 화면 밖으로 나가는 건 박수가 아니다', () => {
+    const c = new ClapDetector();
+    c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1);
+    c.update(33, [openHand(0.2, 0.5), openHand(0.85, 0.5)], 1);
+    expect(c.update(66, [openHand(0.2, 0.5)], 1)).toBeNull();
+  });
+  it('옆모습이라 엄지·검지가 가까워 보이는 손도 박수로 인식', () => {
+    const c = new ClapDetector();
+    const edgeOn = (cx: number) => { const h = openHand(cx, 0.5); h[4] = { x: h[8]!.x - 0.045, y: h[8]!.y }; return h; };
+    c.update(0, [edgeOn(0.2), edgeOn(0.8)], 1);
+    expect(c.update(200, [edgeOn(0.45), edgeOn(0.55)], 1)).not.toBeNull();
+  });
   it('집은 손(현을 늘리는 중)은 박수가 아니다', () => {
     const c = new ClapDetector();
     const pinched = (cx: number) => { const h = openHand(cx, 0.5); h[4] = h[8]!; return h; };
