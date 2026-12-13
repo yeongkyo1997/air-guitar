@@ -6,6 +6,8 @@ const RING_MS = 500;
 const SPARK_MS = 650;
 const FLASH_MS = 180;
 const SNAP_MS = 700;
+/** 움직임 줄이기 설정이면 화면 전체 섬광은 생략한다 */
+const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 interface Spark { x: number; y: number; vx: number; vy: number }
 interface Burst { at: Point; start: number; sparks: Spark[] }
@@ -37,7 +39,7 @@ export class Effects {
 
     for (const b of this.bursts) {
       const t = now - b.start;
-      if (t < FLASH_MS) {
+      if (t < FLASH_MS && !reduceMotion) {
         g.fillStyle = `rgba(255, 240, 210, ${0.35 * (1 - t / FLASH_MS)})`;
         g.fillRect(0, 0, width, height);
       }

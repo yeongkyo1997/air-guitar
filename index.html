@@ -11,12 +11,25 @@
     <div class="stage">
       <video id="video" playsinline muted></video>
       <canvas id="overlay"></canvas>
-      <button id="start">시작 (카메라 + 소리)</button>
+      <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+      <div id="intro" class="intro">
+        <button id="start" type="button">카메라 켜고 시작</button>
+        <p class="intro-note">소리가 나니 스피커를 켜 주세요. 영상은 이 기기 밖으로 나가지 않습니다.</p>
+      </div>
     </div>
+    <ol id="steps" class="steps" aria-label="연주 방법">
+      <li data-step="pinch">양손 엄지·검지로 집어 늘리기</li>
+      <li data-step="fix">손가락을 벌려 고정</li>
+      <li data-step="strike">손끝으로 현 치기</li>
+      <li data-step="clap">박수로 모두 지우기</li>
+    </ol>
     <div class="hud">
-      <div id="chord" class="chord">–</div>
-      <div id="zones" class="zones"></div>
-      <div id="status" class="status">시작 버튼을 누르세요</div>
+      <div id="chord" class="chord" aria-live="polite"></div>
+      <div class="zones-row">
+        <span class="zones-end">가깝게</span>
+        <div id="zones" class="zones"></div>
+        <span class="zones-end">멀리</span>
+      </div>
     </div>
   </main>
   <script type="module" src="/src/main.ts"></script>

@@ -10,9 +10,11 @@ import { StringView } from './strings-view';
 const video = document.querySelector<HTMLVideoElement>('#video')!;
 const canvas = document.querySelector<HTMLCanvasElement>('#overlay')!;
 const startBtn = document.querySelector<HTMLButtonElement>('#start')!;
+const introEl = document.querySelector<HTMLDivElement>('#intro')!;
+const stepEls = [...document.querySelectorAll<HTMLLIElement>('#steps li')];
 const chordEl = document.querySelector<HTMLDivElement>('#chord')!;
 const zonesEl = document.querySelector<HTMLDivElement>('#zones')!;
-const statusEl = document.querySelector<HTMLDivElement>('#status')!;
+const statusEl = document.querySelector<HTMLParagraphElement>('#status')!;
 const g = canvas.getContext('2d')!;
 
 zonesEl.innerHTML = CHORDS.map((c) => `<span>${c.name}</span>`).join('');
@@ -30,9 +32,31 @@ interface FixedString { line: Segment; zone: number; since: number; lastPluck: n
 /** 지금 늘리는 중인 현 */
 interface Stretch { a: Point; b: Point; zone: number | null; lastSeen: number; view: StringView }
 
+type Step = 'pinch' | 'fix' | 'strike' | 'clap';
+
+function showStatus(text: string, error = false): void {
+  statusEl.hidden = false;
+  statusEl.textContent = text;
+  statusEl.classList.toggle('error', error);
+}
+
+function setStep(step: Step | null): void {
+  for (const el of stepEls) el.classList.toggle('active', el.dataset.step === step);
+}
+
+/** 시작 실패 원인을 사용자가 고칠 수 있는 말로 바꾼다 */
+function startError(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError') return '카메라 권한이 막혀 있어요. 주소창의 카메라 아이콘에서 허용한 뒤 다시 시작하세요.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return '사용할 수 있는 카메라를 찾지 못했어요. 웹캠을 연결한 뒤 다시 시작하세요.';
+  if (name === 'NotReadableError') return '다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫고 다시 시작하세요.';
+  return '손 추적을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시작하세요.';
+}
+
 startBtn.addEventListener('click', async () => {
   startBtn.disabled = true;
-  statusEl.textContent = '카메라와 손 추적 모델을 불러오는 중…';
+  startBtn.textContent = '불러오는 중…';
+  statusEl.hidden = true;
   try {
     // AudioContext는 사용자 클릭 안에서 만들어야 브라우저가 소리를 허용한다
     const audio = new AudioContext();
@@ -42,11 +66,13 @@ startBtn.addEventListener('click', async () => {
     ]);
     video.srcObject = stream;
     await video.play();
-    startBtn.remove();
+    introEl.remove();
     run(tracker, audio, new Guitar(audio));
   } catch (err) {
-    statusEl.textContent = `시작 실패: ${err instanceof Error ? err.message : String(err)}`;
+    console.error(err);
+    showStatus(startError(err), true);
     startBtn.disabled = false;
+    startBtn.textContent = '다시 시작';
   }
 });
 
@@ -66,11 +92,16 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
   let lastVideoTime = -1;
 
   const hint = () => {
-    statusEl.textContent = stretch
-      ? '원하는 코드가 나오면 엄지와 검지를 벌려 현을 고정하세요'
-      : fixed.length === 0
-        ? '양손 엄지와 검지로 현을 집어서 늘리세요'
-        : '손가락으로 현을 쳐보세요 · 양손으로 집으면 현을 더 만들고, 박수를 치면 모두 지웁니다';
+    if (stretch) {
+      showStatus('원하는 코드가 나오면 엄지와 검지를 벌려 현을 고정하세요');
+      setStep('fix');
+    } else if (fixed.length === 0) {
+      showStatus('양손 엄지와 검지로 현을 집어서 늘리세요');
+      setStep('pinch');
+    } else {
+      showStatus('손끝으로 현을 치세요 · 다시 집으면 현이 늘고, 박수를 치면 모두 지워집니다');
+      setStep('strike');
+    }
   };
   hint();
 
@@ -179,6 +210,6 @@ function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: Audi
 }
 
 function render(zone: number | null): void {
-  chordEl.textContent = zone === null ? '–' : CHORDS[zone]!.name;
+  chordEl.textContent = zone === null ? '' : CHORDS[zone]!.name;
   zoneEls.forEach((el, i) => el.classList.toggle('active', i === zone));
 }
