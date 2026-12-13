@@ -12,6 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm test` — vitest 전체 실행. 한 파일만: `npx vitest run src/chords.test.ts`, 한 테스트만: `npx vitest run -t "경계를 살짝"`
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run build` — 타입 검사 후 `dist/`로 빌드
+- 배포: `main`에 푸시하면 `.github/workflows/deploy.yml`이 테스트·빌드 후 GitHub Pages(https://yeongkyo1997.github.io/air-guitar/)에 올린다. 하위 경로에서 서비스되므로 `vite.config.ts`의 `base: './'`를 유지한다
 
 ## 구조
 
