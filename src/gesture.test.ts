@@ -50,6 +50,16 @@ describe('ClapDetector', () => {
     c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1);
     expect(c.update(2000, [openHand(0.45, 0.5), openHand(0.55, 0.5)], 1)).toBeNull();
   });
+  it('시간 안이라도 접근 속도가 느리면 박수가 아니다', () => {
+    const c = new ClapDetector();
+    c.update(0, [openHand(0.37, 0.5), openHand(0.63, 0.5)], 1); // 2.6배
+    expect(c.update(450, [openHand(0.44, 0.5), openHand(0.56, 0.5)], 1)).toBeNull(); // 1.2배, 초당 약 3배
+  });
+  it('위아래로 지나가며 가까워지는 건(현 치기) 박수가 아니다', () => {
+    const c = new ClapDetector();
+    c.update(0, [openHand(0.5, 0.2), openHand(0.5, 0.8)], 1);
+    expect(c.update(150, [openHand(0.5, 0.44), openHand(0.5, 0.56)], 1)).toBeNull();
+  });
   it('맞닿는 순간 한 손을 놓쳐도, 빠르게 다가오던 중이면 박수', () => {
     const c = new ClapDetector();
     c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1);

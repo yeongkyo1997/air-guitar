@@ -43,25 +43,29 @@ function handSize(landmarks: readonly Point[]): number {
 }
 
 /**
- * 박수 감지: 두 손바닥 중심이 멀리 있다가(FAR) 짧은 시간(WINDOW_MS) 안에 가까워지면(NEAR) 박수.
- * 거리는 손 크기 배수라 카메라와의 거리에 관계없다.
+ * 박수 감지. 거리는 모두 손 크기 배수라 카메라와의 거리에 관계없다. 박수로 보려면 모두 만족해야 한다.
+ * - 두 손바닥 중심이 FAR 이상 떨어져 있던 마지막 순간부터 WINDOW_MS 안에 가까워짐
+ * - 그 사이 평균 접근 속도가 MIN_SPEED(손 크기/초) 이상: 천천히 손을 모으는 동작과 구분
+ * - 두 손바닥 높이 차가 MAX_DY 이하: 박수는 옆에서 마주 오고, 현을 치는 동작은 위아래로 지나간다
+ * 그리고 다음 중 하나가 일어남
+ * - 두 손이 NEAR 이하로 가까워짐
+ * - CLOSING 이하로 다가오던 중 LOST_MS 안에 한 손이 사라짐(맞닿는 순간 MediaPipe가 한 손을 놓치는 경우)
  *
- * 놓치기 쉬운 두 경우를 함께 잡는다.
- * - 손이 맞닿는 순간 MediaPipe가 한 손을 놓치는 경우: 빠르게 다가오던(CLOSING 이하) 두 손 중 하나가
- *   LOST_MS 안에 사라지면 박수로 본다. 빠른 박수는 NEAR 거리의 프레임이 아예 안 찍히기도 한다.
- * - 손바닥을 마주 보게 세우면 카메라에선 옆모습이라 엄지·검지 끝이 겹쳐 보인다. 그래서 "집은 손 제외"는
- *   실제 집기 수준(PINCH_ON)에서만 한다. 현 늘리기 시작은 main에서 박수보다 먼저 판정한다.
+ * 손바닥을 마주 세우면 옆모습이라 엄지·검지가 겹쳐 보이므로 "집은 손 제외"는 PINCH_ON 기준이다.
+ * 현 늘리기 시작 판정이 main에서 박수보다 먼저 온다.
  */
 export class ClapDetector {
   static readonly NEAR = 1.4;
-  static readonly FAR = 2.0;
-  static readonly CLOSING = 3.0;
-  static readonly WINDOW_MS = 800;
-  static readonly LOST_MS = 150;
-  private lastFarAt = -Infinity;
+  static readonly FAR = 2.5;
+  static readonly CLOSING = 2.5;
+  static readonly WINDOW_MS = 500;
+  static readonly MIN_SPEED = 6;
+  static readonly MAX_DY = 1.2;
+  static readonly LOST_MS = 120;
+  private far: { ratio: number; at: number } | null = null;
   private armed = true;
-  /** 직전 두 손 프레임: 거리 비율, 시각, 중점, 다가오는 중이었는지 */
-  private last: { ratio: number; at: number; mid: Point; closing: boolean } | null = null;
+  /** 직전 두 손 프레임 */
+  private last: { ratio: number; dy: number; at: number; mid: Point } | null = null;
 
   /**
    * hands: 이번 프레임의 손 랜드마크(정규화 좌표), aspect: 화면 가로/세로.
@@ -70,8 +74,8 @@ export class ClapDetector {
   update(now: number, hands: readonly (readonly Point[])[], aspect: number): Point | null {
     if (hands.length < 2) {
       const l = this.last;
-      if (l && this.armed && l.closing && l.ratio < ClapDetector.CLOSING
-        && now - l.at < ClapDetector.LOST_MS && now - this.lastFarAt < ClapDetector.WINDOW_MS) {
+      this.last = null;
+      if (l && l.ratio < ClapDetector.CLOSING && now - l.at < ClapDetector.LOST_MS && this.qualifies(l.ratio, l.dy, l.at)) {
         return this.fire(l.mid);
       }
       return null;
@@ -81,14 +85,27 @@ export class ClapDetector {
     const scale = (handSize(a) + handSize(b)) / 2;
     if (scale === 0) return null;
     const pa = palmCenter(a), pb = palmCenter(b);
-    const sx = (p: Point) => ({ x: p.x * aspect, y: p.y });
-    const ratio = dist(sx(pa), sx(pb)) / scale;
+    const ratio = Math.hypot((pa.x - pb.x) * aspect, pa.y - pb.y) / scale;
+    const dy = Math.abs(pa.y - pb.y) / scale;
     const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
-    const closing = this.last !== null && now - this.last.at < ClapDetector.LOST_MS && ratio < this.last.ratio;
-    this.last = { ratio, at: now, mid, closing };
-    if (ratio > ClapDetector.FAR) { this.lastFarAt = now; this.armed = true; }
-    if (ratio < ClapDetector.NEAR && this.armed && now - this.lastFarAt < ClapDetector.WINDOW_MS) return this.fire(mid);
+    const prev = this.last;
+    this.last = { ratio, dy, at: now, mid };
+    if (ratio > ClapDetector.FAR) {
+      this.far = { ratio, at: now };
+      this.armed = true;
+      return null;
+    }
+    // 다가오는 중일 때만 손을 놓친 경우를 박수 후보로 남긴다
+    if (prev && ratio >= prev.ratio) this.last = { ...this.last, ratio: Infinity };
+    if (ratio < ClapDetector.NEAR && this.qualifies(ratio, dy, now)) return this.fire(mid);
     return null;
+  }
+
+  private qualifies(ratio: number, dy: number, at: number): boolean {
+    if (!this.armed || !this.far || dy > ClapDetector.MAX_DY) return false;
+    const elapsed = at - this.far.at;
+    if (elapsed <= 0 || elapsed > ClapDetector.WINDOW_MS) return false;
+    return (this.far.ratio - ratio) / (elapsed / 1000) >= ClapDetector.MIN_SPEED;
   }
 
   private fire(at: Point): Point {
