@@ -1,3 +1,6 @@
 node_modules
 dist
 .DS_Store
+
+# Impeccable 디자인 검사 도구가 실행 중에 만드는 캐시
+.impeccable/hook.cache.json
