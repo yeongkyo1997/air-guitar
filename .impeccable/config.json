@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-13T04:08:52.964Z",
+        "reason": "stage는 영상 컨테이너. 안의 시작 버튼은 고정 크기로 가운데 정렬되고 자체 padding이 있어 텍스트가 테두리에 붙지 않음"
+      }
+    ]
+  }
+}
