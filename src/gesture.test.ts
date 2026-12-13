@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { ClapDetector, pinchPoint, pinchRatio, Smoother, spread, type Point } from './gesture';
+
+/** 손목(0,0)–중지 뿌리(0,-0.1)로 손 크기 0.1, 엄지·검지 끝 위치만 지정한 가짜 손 */
+function hand(thumb: Point, index: Point): Point[] {
+  const pts: Point[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0 }));
+  pts[9] = { x: 0, y: -0.1 };
+  pts[4] = thumb;
+  pts[8] = index;
+  return pts;
+}
+
+describe('pinch', () => {
+  it('엄지와 검지가 붙으면 비율이 작고, 벌어지면 크다', () => {
+    expect(pinchRatio(hand({ x: 0.1, y: 0 }, { x: 0.11, y: 0 }))).toBeCloseTo(0.1);
+    expect(pinchRatio(hand({ x: 0.1, y: 0 }, { x: 0.2, y: 0 }))).toBeCloseTo(1);
+  });
+  it('집은 지점은 엄지 끝과 검지 끝의 중점', () => {
+    expect(pinchPoint(hand({ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }))).toEqual({ x: 0.2, y: 0.30000000000000004 });
+  });
+});
+
+describe('spread', () => {
+  it('세로 길이 단위로 잰다', () => {
+    expect(spread({ x: 0.5, y: 0.2 }, { x: 0.5, y: 0.8 }, 16 / 9)).toBeCloseTo(0.6);
+    expect(spread({ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }, 16 / 9)).toBeCloseTo(0.6 * (16 / 9));
+  });
+});
+
+/** 손바닥 중심이 (cx, cy)이고 크기 0.1인 편 손(엄지·검지 벌어짐) */
+function openHand(cx: number, cy: number): Point[] {
+  const pts: Point[] = Array.from({ length: 21 }, () => ({ x: cx, y: cy }));
+  pts[0] = { x: cx, y: cy + 0.05 };
+  pts[9] = { x: cx, y: cy - 0.05 };
+  pts[4] = { x: cx - 0.05, y: cy };
+  pts[8] = { x: cx + 0.05, y: cy - 0.1 };
+  return pts;
+}
+
+describe('ClapDetector', () => {
+  it('벌린 손이 빠르게 모이면 박수, 다시 벌리기 전엔 한 번만', () => {
+    const c = new ClapDetector();
+    expect(c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1)).toBeNull();
+    const at = c.update(200, [openHand(0.45, 0.5), openHand(0.55, 0.5)], 1);
+    expect(at?.x).toBeCloseTo(0.5);
+    expect(c.update(230, [openHand(0.46, 0.5), openHand(0.54, 0.5)], 1)).toBeNull();
+  });
+  it('천천히 모으면 박수가 아니다', () => {
+    const c = new ClapDetector();
+    c.update(0, [openHand(0.2, 0.5), openHand(0.8, 0.5)], 1);
+    expect(c.update(2000, [openHand(0.45, 0.5), openHand(0.55, 0.5)], 1)).toBeNull();
+  });
+  it('집은 손(현을 늘리는 중)은 박수가 아니다', () => {
+    const c = new ClapDetector();
+    const pinched = (cx: number) => { const h = openHand(cx, 0.5); h[4] = h[8]!; return h; };
+    c.update(0, [pinched(0.2), pinched(0.8)], 1);
+    expect(c.update(200, [pinched(0.45), pinched(0.55)], 1)).toBeNull();
+  });
+});
+
+describe('Smoother', () => {
+  it('첫 값은 그대로, 이후는 천천히 따라간다', () => {
+    const s = new Smoother(0.5);
+    expect(s.next(1)).toBe(1);
+    expect(s.next(0)).toBe(0.5);
+  });
+});

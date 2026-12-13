@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Air Guitar</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <main>
+    <div class="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <button id="start">시작 (카메라 + 소리)</button>
+    </div>
+    <div class="hud">
+      <div id="chord" class="chord">–</div>
+      <div id="zones" class="zones"></div>
+      <div id="status" class="status">시작 버튼을 누르세요</div>
+    </div>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,184 @@
+import { CHORDS, zoneFor } from './chords';
+import { crosses, matchPrevious, type Segment } from './fretboard';
+import { ClapDetector, fingertip, PINCH_OFF, PINCH_ON, pinchPoint, pinchRatio, Smoother, spread, type Point } from './gesture';
+import { playClap } from './clap-sound';
+import { Effects } from './effects';
+import { Guitar } from './guitar';
+import { createHandTracker, detectHands } from './hands';
+import { StringView } from './strings-view';
+
+const video = document.querySelector<HTMLVideoElement>('#video')!;
+const canvas = document.querySelector<HTMLCanvasElement>('#overlay')!;
+const startBtn = document.querySelector<HTMLButtonElement>('#start')!;
+const chordEl = document.querySelector<HTMLDivElement>('#chord')!;
+const zonesEl = document.querySelector<HTMLDivElement>('#zones')!;
+const statusEl = document.querySelector<HTMLDivElement>('#status')!;
+const g = canvas.getContext('2d')!;
+
+zonesEl.innerHTML = CHORDS.map((c) => `<span>${c.name}</span>`).join('');
+const zoneEls = [...zonesEl.children] as HTMLElement[];
+
+/** 늘리는 중 손이 잠깐 안 잡혀도 바로 고정하지 않도록 둔 유예 시간 */
+const LOST_GRACE_MS = 250;
+/** 고정 직후 손을 펴는 동작이 현을 건드리지 않도록 그 현의 연주를 막는 시간 */
+const FIX_SETTLE_MS = 400;
+/** 같은 현을 연속으로 칠 수 있는 최소 간격. 손끝 떨림으로 여러 번 울리는 것을 막는다 */
+const RETRIGGER_MS = 120;
+
+/** 고정된 현. 각자 늘렸을 때의 길이로 정해진 코드를 가진다 */
+interface FixedString { line: Segment; zone: number; since: number; lastPluck: number; view: StringView }
+/** 지금 늘리는 중인 현 */
+interface Stretch { a: Point; b: Point; zone: number | null; lastSeen: number; view: StringView }
+
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  statusEl.textContent = '카메라와 손 추적 모델을 불러오는 중…';
+  try {
+    // AudioContext는 사용자 클릭 안에서 만들어야 브라우저가 소리를 허용한다
+    const audio = new AudioContext();
+    const [stream, tracker] = await Promise.all([
+      navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } }),
+      createHandTracker(),
+    ]);
+    video.srcObject = stream;
+    await video.play();
+    startBtn.remove();
+    run(tracker, audio, new Guitar(audio));
+  } catch (err) {
+    statusEl.textContent = `시작 실패: ${err instanceof Error ? err.message : String(err)}`;
+    startBtn.disabled = false;
+  }
+});
+
+/**
+ * 양손 엄지·검지로 집기 → 집은 두 지점 사이에 새 현이 늘어나고 길이로 코드가 정해짐
+ * → 한 손이라도 엄지·검지를 벌리면 그 자리에 고정(여러 개 쌓임) → 손끝으로 가로지르면 그 현의 코드가 울림
+ * → 박수를 치면 모든 현이 사라짐
+ */
+function run(tracker: Awaited<ReturnType<typeof createHandTracker>>, audio: AudioContext, guitar: Guitar): void {
+  const smoother = new Smoother(0.35);
+  const clap = new ClapDetector();
+  const effects = new Effects();
+  let fixed: FixedString[] = [];
+  let stretch: Stretch | null = null;
+  let hands: Point[][] = [];
+  let prevTips: Point[] = [];
+  let lastVideoTime = -1;
+
+  const hint = () => {
+    statusEl.textContent = stretch
+      ? '원하는 코드가 나오면 엄지와 검지를 벌려 현을 고정하세요'
+      : fixed.length === 0
+        ? '양손 엄지와 검지로 현을 집어서 늘리세요'
+        : '손가락으로 현을 쳐보세요 · 양손으로 집으면 현을 더 만들고, 박수를 치면 모두 지웁니다';
+  };
+  hint();
+
+  const frame = (now: number) => {
+    requestAnimationFrame(frame);
+    const W = video.videoWidth, H = video.videoHeight;
+    const px = (p: Point): Point => ({ x: p.x * W, y: p.y * H });
+    // 떨림 애니메이션은 매 프레임 그리고, 손 추적·판정은 새 비디오 프레임이 있을 때만 한다
+    if (video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      hands = detectHands(tracker, video, now);
+      update(now, px, W / H);
+    }
+    draw(hands.map((h) => px(fingertip(h))), now);
+  };
+
+  function update(now: number, px: (p: Point) => Point, aspect: number): void {
+    const ratios = hands.map(pinchRatio);
+
+    if (stretch) {
+      const released = hands.some((_, i) => ratios[i]! > PINCH_OFF);
+      const lost = hands.length < 2 && now - stretch.lastSeen > LOST_GRACE_MS;
+      if (released || lost) {
+        if (stretch.zone !== null) {
+          fixed.push({ line: { a: stretch.a, b: stretch.b }, zone: stretch.zone, since: now, lastPluck: -Infinity, view: stretch.view });
+        }
+        stretch = null;
+        prevTips = [];
+        hint();
+        return;
+      }
+      if (hands.length < 2) return;
+      const a = px(pinchPoint(hands[0]!)), b = px(pinchPoint(hands[1]!));
+      const zone = zoneFor(smoother.next(spread(a, b, 1) / video.videoHeight), stretch.zone);
+      if (zone !== stretch.zone) render(zone);
+      stretch = { ...stretch, a, b, zone, lastSeen: now };
+      return;
+    }
+
+    if (hands.length >= 2 && ratios.every((r) => r < PINCH_ON)) {
+      smoother.reset();
+      stretch = { a: px(pinchPoint(hands[0]!)), b: px(pinchPoint(hands[1]!)), zone: null, lastSeen: now, view: new StringView() };
+      hint();
+      return;
+    }
+
+    const clapAt = clap.update(now, hands, aspect);
+    if (clapAt) {
+      playClap(audio);
+      effects.clap(px(clapAt), now, video.videoHeight);
+      if (fixed.length > 0) {
+        guitar.mute();
+        effects.snap(fixed.map((s) => s.line), now);
+        fixed = [];
+        render(null);
+        hint();
+      }
+      prevTips = [];
+      return;
+    }
+
+    play(now, px);
+  }
+
+  function play(now: number, px: (p: Point) => Point): void {
+    const tips = hands.map((h) => px(fingertip(h)));
+    const prev = matchPrevious(prevTips, tips, 0.25 * video.videoHeight);
+    prevTips = tips;
+    // 한 프레임에 여러 현을 가로질러도 코드는 하나만 친다(뒤에 만든 현 우선)
+    for (let k = fixed.length - 1; k >= 0; k--) {
+      const s = fixed[k]!;
+      if (now - s.since < FIX_SETTLE_MS || now - s.lastPluck < RETRIGGER_MS) continue;
+      if (!tips.some((tip, i) => prev[i] && crosses(prev[i], tip, s.line))) continue;
+      s.lastPluck = now;
+      guitar.strum(CHORDS[s.zone]!);
+      s.view.pluck(now);
+      render(s.zone);
+      return;
+    }
+  }
+
+  function draw(tips: Point[], now: number): void {
+    if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+    if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    for (const s of fixed) {
+      s.view.draw(g, s.line, false, now);
+      dots(s.line, '#aaa', 7);
+    }
+    if (stretch) {
+      const line = { a: stretch.a, b: stretch.b };
+      stretch.view.draw(g, line, true, now);
+      dots(line, '#9fd3ff', 12);
+    }
+    effects.draw(g, now);
+    g.fillStyle = '#c0392b';
+    for (const t of tips) { g.beginPath(); g.arc(t.x, t.y, 9, 0, Math.PI * 2); g.fill(); }
+  }
+
+  function dots(line: Segment, color: string, r: number): void {
+    g.fillStyle = color;
+    for (const p of [line.a, line.b]) { g.beginPath(); g.arc(p.x, p.y, r, 0, Math.PI * 2); g.fill(); }
+  }
+
+  requestAnimationFrame(frame);
+}
+
+function render(zone: number | null): void {
+  chordEl.textContent = zone === null ? '–' : CHORDS[zone]!.name;
+  zoneEls.forEach((el, i) => el.classList.toggle('active', i === zone));
+}
