@@ -3,15 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0e0d0c" />
   <title>Air Guitar</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <main>
+    <header class="top">
+      <h1>Air Guitar</h1>
+      <p>양손으로 허공에 현을 걸고, 쳐서 코드를 울려 보세요</p>
+    </header>
     <div class="stage">
       <video id="video" playsinline muted></video>
       <canvas id="overlay"></canvas>
       <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+      <div id="chord" class="chord" aria-live="polite"></div>
       <div id="intro" class="intro">
         <button id="start" type="button">카메라 켜고 시작</button>
         <p class="intro-note">소리가 나니 스피커를 켜 주세요. 영상은 이 기기 밖으로 나가지 않습니다.</p>
@@ -23,15 +29,14 @@
       <li data-step="strike">손끝으로 현 치기</li>
       <li data-step="clap">박수로 모두 지우기</li>
     </ol>
-    <div class="hud">
-      <div id="chord" class="chord" aria-live="polite"></div>
+    <section class="picker" aria-label="코드 고르기">
       <div class="zones-row">
         <span class="zones-end">가깝게</span>
         <div id="zones" class="zones"></div>
         <span class="zones-end">멀리</span>
       </div>
-      <p class="quality-hint">현을 수평으로 두면 장조, 기울이면 단조</p>
-    </div>
+      <p class="quality-hint">현의 길이로 근음을, 기울기로 장·단조를 고릅니다. 수평이면 장조, 기울이면 단조.</p>
+    </section>
   </main>
   <script type="module" src="/src/main.ts"></script>
 </body>
